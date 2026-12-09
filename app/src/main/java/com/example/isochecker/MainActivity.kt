@@ -1,6 +1,12 @@
 package com.example.isochecker
 
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.OpenableColumns
+import android.view.Gravity
+import java.io.File
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -17,12 +23,15 @@ class MainActivity : Activity() {
     private var job = 0
     private lateinit var output: TextView
     private lateinit var checkButton: Button
+    private lateinit var driverInfo: TextView
     private val spinners = HashMap<String, Spinner>()
     private val options = linkedMapOf(
         "Preset" to listOf("Potato", "Low", "Medium", "High", "Custom"),
         "Draw distance" to listOf("Near", "Medium", "Far"),
         "Quality" to listOf("Very low", "Low", "Medium", "High"),
-        "FPS" to listOf("30", "45", "60", "120", "Unlimited")
+        "FPS" to listOf("30", "45", "60", "120", "Unlimited"),
+        "Driver" to listOf("System driver", "Turnip driver"),
+        "Vulkan" to listOf("1.1", "1.2", "1.3")
     )
 
     override fun onCreate(state: Bundle?) {
@@ -35,6 +44,8 @@ class MainActivity : Activity() {
         fun button(t: String, action: () -> Unit) = Button(this).apply {
             text = t; setOnClickListener { action() }; box.addView(this)
         }
+        label("${Build.MANUFACTURER} ${Build.MODEL} | Android ${Build.VERSION.RELEASE}").apply { gravity = Gravity.START }
+        label(vulkanText())
         button("Pick ISO") { pick(1) }
         button("Pick Title Update") { pick(2) }
         checkButton = button("Check") { check() }
@@ -42,6 +53,11 @@ class MainActivity : Activity() {
             job++; iso = null; tu = null; checkButton.isEnabled = true; output.text = "Cleared."
         }
         button("Exit") { finish() }
+        button("Upload Turnip driver") { pick(3) }
+        button("Storage access") {
+            requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE), 9)
+        }
+        driverInfo = label(savedDriver())
         output = label("Pick an ISO.").apply { setTextIsSelectable(true) }
         label("\nSaved notes only. These do NOT change the game or emulator.")
         val prefs = getSharedPreferences("settings", MODE_PRIVATE)
@@ -79,6 +95,7 @@ class MainActivity : Activity() {
         super.onActivityResult(request, result, data)
         val uri = data?.data ?: return
         if (result != RESULT_OK) return
+        if (request == 3) { saveDriver(uri); return }
         job++
         checkButton.isEnabled = true
         if (request == 1) { iso = uri; tu = null; output.text = "ISO selected. Pick an update or press Check." }
@@ -108,6 +125,45 @@ class MainActivity : Activity() {
             runOnUiThread {
                 if (id == job) { output.text = text; checkButton.isEnabled = true }
             }
+        }
+    }
+
+    private fun vulkanText(): String {
+        val pm = packageManager
+        val v = when {
+            pm.hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_VERSION, 0x403000) -> "1.3"
+            pm.hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_VERSION, 0x402000) -> "1.2"
+            pm.hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_VERSION, 0x401000) -> "1.1"
+            pm.hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_LEVEL) -> "1.0"
+            else -> "not supported"
+        }
+        return "System Vulkan: $v"
+    }
+
+    private fun savedDriver(): String {
+        val f = File(filesDir, "turnip").listFiles()?.firstOrNull()
+        return if (f == null) "No Turnip driver saved. Saved only; this app cannot load it into a game."
+        else "Turnip saved: ${f.name} (${f.length() / 1024} KB). Saved only; this app cannot load it into a game."
+    }
+
+    private fun saveDriver(uri: Uri) {
+        driverInfo.text = "Saving..."
+        thread {
+            val msg = try {
+                var name = "turnip_driver"
+                contentResolver.query(uri, null, null, null, null)?.use { c ->
+                    val col = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (col >= 0 && c.moveToFirst()) name = c.getString(col)
+                }
+                name = name.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                val dir = File(filesDir, "turnip").apply { mkdirs() }
+                dir.listFiles()?.forEach { it.delete() }
+                val out = File(dir, name)
+                val input = contentResolver.openInputStream(uri) ?: error("Cannot open file.")
+                input.use { src -> out.outputStream().use { dst -> src.copyTo(dst) } }
+                savedDriver()
+            } catch (e: Exception) { "Driver error: ${e.message}" }
+            runOnUiThread { driverInfo.text = msg }
         }
     }
 }
