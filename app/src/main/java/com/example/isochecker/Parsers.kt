@@ -6,8 +6,11 @@ import java.nio.channels.FileChannel
 
 data class Game(
     val platform: String, val titleId: String, val mediaId: String = "",
-    val version: Long = 0, val info: String
+    val version: Long = 0, val info: String,
+    val base: Long = 0, val rootPos: Long = 0, val rootSize: Long = 0
 )
+
+data class Entry(val path: String, val pos: Long, val size: Long, val dir: Boolean)
 
 object Parsers {
     private fun read(c: FileChannel, pos: Long, len: Int): ByteBuffer {
@@ -45,7 +48,7 @@ object Parsers {
             if (left == 0xFFFF) continue
             val n = dir.get(o + 13).toInt() and 0xFF
             if (o + 14 + n <= size && text(dir, o + 14, n).equals("default.xex", true))
-                return xex(c, base + u32(dir, o + 4) * 2048)
+                return xex(c, base + u32(dir, o + 4) * 2048).copy(base = base, rootPos = base + u32(v, 20) * 2048, rootSize = size)
             if (left != 0) todo.add(left * 4)
             if (right != 0) todo.add(right * 4)
         }
@@ -111,7 +114,80 @@ object Parsers {
         }
         val id = map["TITLE_ID"] ?: error("PS3 game ID missing.")
         return Game("PS3", id,
-            info = "PS3\n${map["TITLE"] ?: ""}\nGame ID: $id\nDisc version: ${map["APP_VER"] ?: map["VERSION"] ?: "?"}")
+            info = "PS3\n${map["TITLE"] ?: ""}\nGame ID: $id\nDisc version: ${map["APP_VER"] ?: map["VERSION"] ?: "?"}", rootPos = root.first, rootSize = root.second)
+    }
+
+    fun safe(name: String): String {
+        val n = name.replace(Regex("[^A-Za-z0-9 ._()\\-]"), "_")
+        return if (n.isEmpty() || n.all { it == '.' }) "_" else n
+    }
+
+    fun entries(c: FileChannel, g: Game): List<Entry> {
+        val out = ArrayList<Entry>()
+        if (g.platform == "Xbox 360") xboxWalk(c, g.base, g.rootPos, g.rootSize, "", 0, out)
+        else isoWalk(c, g.rootPos, g.rootSize, "", 0, out)
+        return out
+    }
+
+    private fun xboxWalk(c: FileChannel, base: Long, pos: Long, size: Long, prefix: String, depth: Int, out: MutableList<Entry>) {
+        require(depth <= 32) { "Folders are nested too deep." }
+        require(size in 1..4_000_000) { "Bad Xbox folder." }
+        val d = read(c, pos, size.toInt()).order(ByteOrder.LITTLE_ENDIAN)
+        val todo = ArrayDeque(listOf(0))
+        val seen = HashSet<Int>()
+        while (todo.isNotEmpty()) {
+            val o = todo.removeLast()
+            if (o < 0 || o + 14 > size || !seen.add(o)) continue
+            val left = d.getShort(o).toInt() and 0xFFFF
+            val right = d.getShort(o + 2).toInt() and 0xFFFF
+            if (left == 0xFFFF) continue
+            val sector = u32(d, o + 4)
+            val len = u32(d, o + 8)
+            val attr = d.get(o + 12).toInt()
+            val n = d.get(o + 13).toInt() and 0xFF
+            require(o + 14 + n <= size) { "Bad Xbox entry." }
+            require(out.size < 200_000) { "Too many files." }
+            val name = safe(text(d, o + 14, n))
+            val at = base + sector * 2048
+            if ((attr and 0x10) != 0) {
+                out.add(Entry(prefix + name, at, 0, true))
+                if (len > 0) xboxWalk(c, base, at, len, "$prefix$name/", depth + 1, out)
+            } else {
+                require(at + len <= c.size()) { "ISO is cut off. File $name is incomplete." }
+                out.add(Entry(prefix + name, at, len, false))
+            }
+            if (left != 0) todo.add(left * 4)
+            if (right != 0) todo.add(right * 4)
+        }
+    }
+
+    private fun isoWalk(c: FileChannel, pos: Long, size: Long, prefix: String, depth: Int, out: MutableList<Entry>) {
+        require(depth <= 32) { "Folders are nested too deep." }
+        require(size in 1..4_000_000) { "Bad ISO folder." }
+        val d = read(c, pos, size.toInt()).order(ByteOrder.LITTLE_ENDIAN)
+        var o = 0
+        while (o < d.limit()) {
+            val len = d.get(o).toInt() and 0xFF
+            if (len == 0) { o = (o / 2048 + 1) * 2048; continue }
+            require(len >= 34 && o + len <= d.limit()) { "Bad ISO entry." }
+            val n = d.get(o + 32).toInt() and 0xFF
+            require(33 + n <= len) { "Bad ISO name." }
+            val first = d.get(o + 33).toInt()
+            if (!(n == 1 && (first == 0 || first == 1))) {
+                require(out.size < 200_000) { "Too many files." }
+                val name = safe(text(d, o + 33, n).substringBefore(';'))
+                val at = u32(d, o + 2) * 2048
+                val sz = u32(d, o + 10)
+                if ((d.get(o + 25).toInt() and 2) != 0) {
+                    out.add(Entry(prefix + name, at, 0, true))
+                    if (sz > 0) isoWalk(c, at, sz, "$prefix$name/", depth + 1, out)
+                } else {
+                    require(at + sz <= c.size()) { "ISO is cut off. File $name is incomplete." }
+                    out.add(Entry(prefix + name, at, sz, false))
+                }
+            }
+            o += len
+        }
     }
 
     fun update(c: FileChannel, g: Game): String {

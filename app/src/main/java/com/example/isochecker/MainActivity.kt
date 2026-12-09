@@ -1,6 +1,7 @@
 package com.example.isochecker
 
 import android.Manifest
+import android.content.ClipData
 import android.app.Activity
 import android.content.pm.PackageManager
 import android.os.Build
@@ -53,6 +54,7 @@ class MainActivity : Activity() {
             job++; iso = null; tu = null; checkButton.isEnabled = true; output.text = "Cleared."
         }
         button("Exit") { finish() }
+        button("PLAY") { play() }
         button("Upload Turnip driver") { pick(3) }
         button("Storage access") {
             requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE), 9)
@@ -126,6 +128,18 @@ class MainActivity : Activity() {
                 if (id == job) { output.text = text; checkButton.isEnabled = true }
             }
         }
+    }
+
+    private fun play() {
+        val game = iso ?: run { output.text = "Pick an ISO first."; return }
+        val i = Intent(this, PlayActivity::class.java).setData(game)
+        tu?.let { i.clipData = ClipData.newRawUri("tu", it) }
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val list = arrayListOf<String>()
+        for (k in options.keys) list.add("$k: ${spinners.getValue(k).selectedItem}")
+        list.add("Turnip file: " + (File(filesDir, "turnip").listFiles()?.firstOrNull()?.name ?: "none"))
+        i.putStringArrayListExtra("settings", list)
+        startActivity(i)
     }
 
     private fun vulkanText(): String {
