@@ -1,6 +1,7 @@
 package com.example.isochecker
 
 import android.app.Activity
+import android.content.Intent
 import android.content.res.ColorStateList
 import android.net.Uri
 import android.os.Bundle
@@ -30,7 +31,7 @@ class PlayActivity : Activity() {
     private lateinit var bytesBar: ProgressBar
     private lateinit var cancelButton: Button
 
-    private val accent = 0xFF38BDF8.toInt()
+    private val accent: Int get() = getSharedPreferences("settings", MODE_PRIVATE).getInt("accent", 0xFF38BDF8.toInt())
     private val light = 0xFFE5E7EB.toInt()
     private val muted = 0xFF94A3B8.toInt()
 
@@ -99,6 +100,10 @@ class PlayActivity : Activity() {
             if (running) { cancelled = true; statusText.text = "Cancelling..." } else finish()
         }
         right.addView(cancelButton)
+        val padButton = Button(this)
+        padButton.text = "Controller"
+        padButton.setOnClickListener { startActivity(Intent(this, ControllerActivity::class.java)) }
+        right.addView(padButton)
         root.addView(right, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.4f).apply { leftMargin = dp(24) })
         setContentView(root)
 

@@ -18,7 +18,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
-import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
@@ -28,9 +27,31 @@ import java.nio.channels.FileChannel
 import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
+    private class Theme(val name: String, val a: Int, val b: Int, val c: Int, val accent: Int)
+
+    private val themes = listOf(
+        Theme("Neon Blue", 0xFF0B1020.toInt(), 0xFF1E1B4B.toInt(), 0xFF4C1D95.toInt(), 0xFF38BDF8.toInt()),
+        Theme("Sunset", 0xFF1F0A14.toInt(), 0xFF7C2D12.toInt(), 0xFFDB2777.toInt(), 0xFFFB923C.toInt()),
+        Theme("Toxic", 0xFF02120A.toInt(), 0xFF064E3B.toInt(), 0xFF14532D.toInt(), 0xFF4ADE80.toInt()),
+        Theme("Crimson", 0xFF110508.toInt(), 0xFF450A0A.toInt(), 0xFF7F1D1D.toInt(), 0xFFF87171.toInt()),
+        Theme("Ocean", 0xFF020617.toInt(), 0xFF0C4A6E.toInt(), 0xFF155E75.toInt(), 0xFF22D3EE.toInt())
+    )
+    private val fonts = listOf(
+        "Black" to "sans-serif-black", "Condensed" to "sans-serif-condensed", "Mono" to "monospace",
+        "Serif" to "serif", "Casual" to "casual", "Script" to "cursive"
+    )
+    private var themeIx = 0
+    private var fontIx = 0
+    private var accent = 0xFF38BDF8.toInt()
+    private val muted = 0xFF94A3B8.toInt()
+
     private var iso: Uri? = null
     private var tu: Uri? = null
+    private var isoName = "none"
+    private var tuName = "none"
+    private var status = "\nPick an ISO."
     private var job = 0
+    private lateinit var prefs: SharedPreferences
     private lateinit var output: TextView
     private lateinit var checkButton: Button
     private lateinit var driverInfo: TextView
@@ -49,34 +70,36 @@ class MainActivity : Activity() {
 
     private val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
     private val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
-    private val accent = 0xFF38BDF8.toInt()
-    private val muted = 0xFF94A3B8.toInt()
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private fun face(bold: Boolean) =
+        Typeface.create(fonts[fontIx].second, if (bold) Typeface.BOLD else Typeface.NORMAL)
+
+    private fun say(t: String) { status = t; output.text = t }
 
     private fun label(parent: LinearLayout, t: String, size: Float, color: Int, bold: Boolean = false): TextView {
         val v = TextView(this)
         v.text = t
         v.textSize = size
         v.setTextColor(color)
-        if (bold) v.setTypeface(v.typeface, Typeface.BOLD)
+        v.typeface = face(bold)
         parent.addView(v, LinearLayout.LayoutParams(MATCH, WRAP))
         return v
     }
 
-    private fun styled(t: String, fill: Int, height: Int, action: () -> Unit): Button {
+    private fun styled(t: String, fillColor: Int, height: Int, action: () -> Unit): Button {
         val b = Button(this)
         b.text = t
         b.isAllCaps = true
         b.textSize = 13f
         b.setTextColor(Color.WHITE)
-        b.setTypeface(b.typeface, Typeface.BOLD)
+        b.typeface = face(true)
         b.minHeight = 0
         b.minimumHeight = dp(height)
         val shape = GradientDrawable()
         shape.cornerRadius = dp(14).toFloat()
-        shape.setColor(fill)
-        shape.setStroke(dp(1), 0x55FFFFFF)
+        shape.setColor(fillColor)
+        shape.setStroke(dp(2), accent)
         b.background = RippleDrawable(ColorStateList.valueOf(0x44FFFFFF), shape, null)
         b.stateListAnimator = null
         b.setOnClickListener { action() }
@@ -93,14 +116,14 @@ class MainActivity : Activity() {
         parent.addView(row, LinearLayout.LayoutParams(MATCH, WRAP))
     }
 
-    private fun card(name: String, values: List<String>, prefs: SharedPreferences): LinearLayout {
+    private fun card(name: String, values: List<String>): LinearLayout {
         val c = LinearLayout(this)
         c.orientation = LinearLayout.VERTICAL
         c.setPadding(dp(10), dp(6), dp(10), dp(6))
         val shape = GradientDrawable()
         shape.cornerRadius = dp(12).toFloat()
         shape.setColor(0x66111827)
-        shape.setStroke(dp(1), 0x33FFFFFF)
+        shape.setStroke(dp(1), accent)
         c.background = shape
         label(c, name.uppercase(), 10f, accent, true)
         val s = Spinner(this)
@@ -113,14 +136,32 @@ class MainActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        val prefs = getSharedPreferences("settings", MODE_PRIVATE)
+        prefs = getSharedPreferences("settings", MODE_PRIVATE)
+        themeIx = prefs.getInt("theme", 0).coerceIn(0, themes.lastIndex)
+        fontIx = prefs.getInt("font", 0).coerceIn(0, fonts.lastIndex)
+        buildUi()
+    }
+
+    private fun saveSpinners() {
+        val e = prefs.edit()
+        spinners.forEach { (k, s) -> e.putInt(k, s.selectedItemPosition) }
+        e.putInt("theme", themeIx).putInt("font", fontIx).apply()
+    }
+
+    private fun restyle() {
+        saveSpinners()
+        buildUi()
+    }
+
+    private fun buildUi() {
+        val th = themes[themeIx]
+        accent = th.accent
+        prefs.edit().putInt("accent", accent).apply()
+        spinners.clear()
 
         val frame = FrameLayout(this)
         frame.fitsSystemWindows = true
-        frame.background = GradientDrawable(
-            GradientDrawable.Orientation.TL_BR,
-            intArrayOf(0xFF0B1020.toInt(), 0xFF1E1B4B.toInt(), 0xFF4C1D95.toInt())
-        )
+        frame.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(th.a, th.b, th.c))
         bgView = ImageView(this)
         bgView.scaleType = ImageView.ScaleType.CENTER_CROP
         frame.addView(bgView, FrameLayout.LayoutParams(MATCH, MATCH))
@@ -133,45 +174,52 @@ class MainActivity : Activity() {
         content.setPadding(dp(24), dp(12), dp(24), dp(12))
         frame.addView(content, FrameLayout.LayoutParams(MATCH, MATCH))
 
-        // Left column: device, title, status
         val left = LinearLayout(this)
         left.orientation = LinearLayout.VERTICAL
         label(left, "${Build.MANUFACTURER} ${Build.MODEL}  |  Android ${Build.VERSION.RELEASE}", 13f, muted, true)
         label(left, vulkanText(), 13f, accent, true)
-        label(left, "\nISO", 44f, Color.WHITE, true)
-        label(left, "LAUNCHER", 30f, accent, true)
-        isoLabel = label(left, "\nISO: none", 14f, Color.WHITE)
-        tuLabel = label(left, "Title update: none", 14f, Color.WHITE)
-        output = label(left, "\nPick an ISO.", 13f, muted)
+        val big = label(left, "\nISO", 46f, Color.WHITE, true)
+        big.typeface = Typeface.create("sans-serif-black", Typeface.NORMAL)
+        big.letterSpacing = 0.1f
+        val sub = label(left, "LAUNCHER", 30f, accent, true)
+        sub.letterSpacing = 0.3f
+        isoLabel = label(left, "\nISO: $isoName", 14f, Color.WHITE)
+        tuLabel = label(left, "Title update: $tuName", 14f, Color.WHITE)
+        output = label(left, status, 13f, muted)
         output.setTextIsSelectable(true)
         driverInfo = label(left, "\n" + savedDriver(), 11f, muted)
         val leftScroll = ScrollView(this)
         leftScroll.addView(left)
         content.addView(leftScroll, LinearLayout.LayoutParams(0, MATCH, 1f))
 
-        // Right column: buttons and settings
         val right = LinearLayout(this)
         right.orientation = LinearLayout.VERTICAL
-        val play = styled("PLAY", 0xFF2563EB.toInt(), 64) { play() }
+        val play = styled("PLAY", accent, 64) { play() }
         play.textSize = 22f
+        play.setTextColor(0xFF0B1020.toInt())
         right.addView(play, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(dp(4), dp(4), dp(4), dp(8)) })
-        val dark = 0x88111827.toInt()
+        val dark = 0x99111827.toInt()
         checkButton = styled("Check", dark, 46) { check() }
         pair(right, styled("Pick ISO", dark, 46) { pick(1) }, styled("Pick Title Update", dark, 46) { pick(2) })
         pair(right, checkButton, styled("Clear", dark, 46) {
-            job++; iso = null; tu = null; checkButton.isEnabled = true
-            isoLabel.text = "\nISO: none"; tuLabel.text = "Title update: none"; output.text = "\nCleared."
+            job++; iso = null; tu = null; isoName = "none"; tuName = "none"
+            checkButton.isEnabled = true
+            isoLabel.text = "\nISO: none"; tuLabel.text = "Title update: none"; say("\nCleared.")
         })
-        pair(right, styled("Upload Turnip", dark, 46) { pick(3) }, styled("Storage access", dark, 46) {
-            requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE), 9)
-        })
+        pair(right, styled("Controller", dark, 46) { startActivity(Intent(this, ControllerActivity::class.java)) },
+            styled("Upload Turnip", dark, 46) { pick(3) })
+        pair(right, styled("Theme: ${th.name}", dark, 46) { themeIx = (themeIx + 1) % themes.size; restyle() },
+            styled("Font: ${fonts[fontIx].first}", dark, 46) { fontIx = (fontIx + 1) % fonts.size; restyle() })
         pair(right, styled("Set picture", dark, 46) { pick(4) }, styled("Remove picture", dark, 46) {
             File(filesDir, "bg.jpg").delete(); bgView.setImageDrawable(null)
         })
+        pair(right, styled("Storage access", dark, 46) {
+            requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE), 9)
+        }, styled("Exit", 0x99991B1B.toInt(), 46) { finish() })
         label(right, "\nSETTINGS (saved notes, they do not change the game)", 11f, accent, true)
         for (row in options.entries.chunked(2)) {
-            val a = card(row[0].key, row[0].value, prefs)
-            val b = if (row.size > 1) card(row[1].key, row[1].value, prefs) else null
+            val a = card(row[0].key, row[0].value)
+            val b = if (row.size > 1) card(row[1].key, row[1].value) else null
             pair(right, a, b)
         }
         pair(right, styled("Apply preset", dark, 46) {
@@ -182,13 +230,9 @@ class MainActivity : Activity() {
                 spinners.getValue("FPS").setSelection(intArrayOf(0, 0, 0, 2)[p])
             }
         }, styled("Save settings", dark, 46) {
-            val e = prefs.edit()
-            spinners.forEach { (k, s) -> e.putInt(k, s.selectedItemPosition) }
-            e.apply()
+            saveSpinners()
             Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show()
         })
-        right.addView(styled("Exit", 0x88991B1B.toInt(), 46) { finish() },
-            LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
         val rightScroll = ScrollView(this)
         rightScroll.addView(right)
         content.addView(rightScroll, LinearLayout.LayoutParams(0, MATCH, 1.2f).apply { leftMargin = dp(20) })
@@ -230,13 +274,15 @@ class MainActivity : Activity() {
         checkButton.isEnabled = true
         if (request == 1) {
             iso = uri; tu = null
-            isoLabel.text = "\nISO: ${fileName(uri)}"
+            isoName = fileName(uri); tuName = "none"
+            isoLabel.text = "\nISO: $isoName"
             tuLabel.text = "Title update: none"
-            output.text = "\nISO selected. Pick an update or press Check."
+            say("\nISO selected. Pick an update or press Check.")
         } else {
             tu = uri
-            tuLabel.text = "Title update: ${fileName(uri)}"
-            output.text = "\nUpdate selected. Press Check."
+            tuName = fileName(uri)
+            tuLabel.text = "Title update: $tuName"
+            say("\nUpdate selected. Press Check.")
         }
     }
 
@@ -275,11 +321,11 @@ class MainActivity : Activity() {
     }
 
     private fun check() {
-        val game = iso ?: run { output.text = "\nPick an ISO first."; return }
+        val game = iso ?: run { say("\nPick an ISO first."); return }
         val update = tu
         val id = ++job
         checkButton.isEnabled = false
-        output.text = "\nChecking..."
+        say("\nChecking...")
         thread {
             val text = try {
                 val g = open(game) { Parsers.game(it) }
@@ -290,13 +336,13 @@ class MainActivity : Activity() {
                 "\nError: ${e.message ?: "unreadable file"}\nUse a file stored on the phone."
             }
             runOnUiThread {
-                if (id == job) { output.text = text; checkButton.isEnabled = true }
+                if (id == job) { say(text); checkButton.isEnabled = true }
             }
         }
     }
 
     private fun play() {
-        val game = iso ?: run { output.text = "\nPick an ISO first."; return }
+        val game = iso ?: run { say("\nPick an ISO first."); return }
         val i = Intent(this, PlayActivity::class.java).setData(game)
         tu?.let { i.clipData = ClipData.newRawUri("tu", it) }
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
